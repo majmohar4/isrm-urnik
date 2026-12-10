@@ -767,7 +767,7 @@ class MainActivity : AppCompatActivity() {
                         val top = ((timed.start - firstHour * 60).coerceAtLeast(0) / 60f * hourHeight).roundToInt()
                         val eventHeight = max(dp(if (compact) 30 else 44), ((timed.end - timed.start) / 60f * hourHeight).roundToInt() - dp(3))
                         val slot = columnWidth / timed.columns
-                        addView(timelineEvent(timed.lesson, compact), FrameLayout.LayoutParams(slot - dp(4), eventHeight).apply { leftMargin = dayIndex * columnWidth + timed.column * slot + dp(2); topMargin = top + dp(2) })
+                        addView(timelineEvent(timed.lesson, compact, eventHeight), FrameLayout.LayoutParams(slot - dp(4), eventHeight).apply { leftMargin = dayIndex * columnWidth + timed.column * slot + dp(2); topMargin = top + dp(2) })
                     }
                     if (day == LocalDate.now() && nowMinutes() in firstHour * 60 until (firstHour + totalHours) * 60) {
                         val y = ((nowMinutes() - firstHour * 60) / 60f * hourHeight).roundToInt()
@@ -780,14 +780,45 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun timelineEvent(lesson: Lesson, compact: Boolean) = TextView(this).apply {
+    private fun timelineEvent(lesson: Lesson, compact: Boolean, height: Int): View {
+        if (compact) return compactTimelineEvent(lesson, height)
+        return TextView(this).apply {
+            val palette = palette(lesson)
+            text = "${lesson.start}–${lesson.end}\n${lesson.title}\n${lesson.room}"
+            setTextColor(color(R.color.ink)); textSize = 12f; setTypeface(Typeface.create("sans-serif", Typeface.BOLD))
+            setLineSpacing(0f, 1.05f); setPadding(dp(9), dp(5), dp(2), dp(3))
+            background = rounded(palette.fill, if (isNow(lesson) && !lesson.cancelled) palette.text else palette.edge, 9, if (isNow(lesson) && !lesson.cancelled) 2 else 1)
+            if (lesson.cancelled) { strike(this, true); alpha = .5f; text = "ODPADE · $text" }
+            isClickable = true; isFocusable = true; foreground = selectableForeground(); contentDescription = "Podrobnosti: ${lesson.title}"
+            setOnClickListener { showLesson(lesson) }
+            pressable(this)
+        }
+    }
+
+    // Week view block: bigger text, and the classroom pinned to the bottom when the block is tall enough to hold it
+    // under the start time and at least one line of the title.
+    private fun compactTimelineEvent(lesson: Lesson, height: Int) = FrameLayout(this).apply {
         val palette = palette(lesson)
-        text = if (compact) "${lesson.start}\n${lesson.title}" else "${lesson.start}–${lesson.end}\n${lesson.title}\n${lesson.room}"
-        setTextColor(color(R.color.ink)); textSize = if (compact) 9f else 12f; setTypeface(Typeface.create("sans-serif", Typeface.BOLD))
-        setLineSpacing(0f, if (compact) 1f else 1.05f); setPadding(dp(if (compact) 4 else 9), dp(if (compact) 3 else 5), dp(2), dp(3))
-        if (compact) { ellipsize = android.text.TextUtils.TruncateAt.END; breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE }
+        val padTop = dp(3); val padBottom = dp(3)
+        setPadding(dp(4), padTop, dp(2), padBottom)
+        val title = TextView(this@MainActivity).apply {
+            text = "${lesson.start}\n${lesson.title}"
+            setTextColor(color(R.color.ink)); textSize = 11f; setTypeface(Typeface.create("sans-serif", Typeface.BOLD))
+            ellipsize = android.text.TextUtils.TruncateAt.END; breakStrategy = android.text.Layout.BREAK_STRATEGY_SIMPLE
+            if (lesson.cancelled) { strike(this, true); text = "ODPADE · $text" }
+        }
+        val room = TextView(this@MainActivity).apply {
+            text = lesson.room
+            setTextColor(palette.text); textSize = 10f; setTypeface(Typeface.create("sans-serif", Typeface.BOLD))
+            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        val available = height - padTop - padBottom
+        val showRoom = lesson.room.isNotBlank() && available >= room.lineHeight + 2 * title.lineHeight
+        title.maxLines = max(1, (available - if (showRoom) room.lineHeight else 0) / title.lineHeight)
+        addView(title, FrameLayout.LayoutParams(MATCH, WRAP))
+        if (showRoom) addView(room, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
+        if (lesson.cancelled) alpha = .5f
         background = rounded(palette.fill, if (isNow(lesson) && !lesson.cancelled) palette.text else palette.edge, 9, if (isNow(lesson) && !lesson.cancelled) 2 else 1)
-        if (lesson.cancelled) { strike(this, true); alpha = .5f; text = "ODPADE · $text" }
         isClickable = true; isFocusable = true; foreground = selectableForeground(); contentDescription = "Podrobnosti: ${lesson.title}"
         setOnClickListener { showLesson(lesson) }
         pressable(this)

@@ -63,6 +63,7 @@ if [ "$MODE" = release ]; then
   rsync -a "$APK" "$SERVER:$REMOTE_DIR/releases/ISRM-$NEW_APP.apk"
   NOTES_SED=$(printf '%s' "$NOTES" | sed 's/[#&\\]/\\&/g')
   ssh -o BatchMode=yes "$SERVER" "cd $REMOTE_DIR && sed -i 's#^ANDROID_APP_VERSION=.*#ANDROID_APP_VERSION=$NEW_APP#; s#^ANDROID_APK_URL=.*#ANDROID_APK_URL=$APK_URL#' .env && \
+    if grep -q '^APP_VERSION=' .env; then sed -i 's#^APP_VERSION=.*#APP_VERSION=$NEW_APP#' .env; else echo 'APP_VERSION=$NEW_APP' >> .env; fi && \
     if grep -q '^ANDROID_RELEASE_NOTES=' .env; then sed -i 's#^ANDROID_RELEASE_NOTES=.*#ANDROID_RELEASE_NOTES=$NOTES_SED#' .env; else echo 'ANDROID_RELEASE_NOTES=$NOTES_SED' >> .env; fi"
 fi
 

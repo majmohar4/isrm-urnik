@@ -87,7 +87,8 @@ object DirectSource {
             val teacher = Regex("class=\"teacher\">[\\s\\S]*?<a[^>]*title=\"([^\"]+)", ci).find(block)?.groupValues?.get(1) ?: ""
             val startMinutes = (top / 100 * 13 * 60 + 7 * 60).roundToInt()
             val endMinutes = startMinutes + (height / 100 * 13 * 60).roundToInt()
-            val dayOffset = (left / 20).roundToInt()
+            // Day = column the box starts in; overlapping events split a day's 20% (mirrors parseFmf in server.mjs).
+            val dayOffset = kotlin.math.floor(left / 20 + 1e-6).toInt()
             Lesson("fmf-$dayOffset-$startMinutes-$title-$room", title, type, weekStart.plusDays(dayOffset.toLong()).toString(), time(startMinutes), time(endMinutes), room, teacher, "FMF")
         }
     }

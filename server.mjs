@@ -69,7 +69,6 @@ const TRUST_PROXY = process.env.TRUST_PROXY === 'true';
 const MAX_UPSTREAM_BODY_BYTES = 4 * 1024 * 1024;
 const MAX_URL_LENGTH = 2048;
 const MAX_CLIENT_STATES = 5_000;
-const MAX_CACHED_WEEKS_PER_PROGRAMME = 20;
 const RATE_WINDOW_MS = 60_000;
 // A whole semester plus exams ahead is kept warm, so browsing forward rarely waits on the faculty sites.
 // The whole school year ahead is kept warm (weeks past NEAR_WEEKS are refreshed daily), so browsing forward or
@@ -79,6 +78,12 @@ const NEAR_WEEKS = 8;
 const FAR_REFRESH_MS = 24 * 60 * 60_000;
 const PRELOAD_PAST_WEEKS = 2;
 const PRELOAD_REFRESH_MS = Math.max(60, Number(process.env.PRELOAD_REFRESH_MINUTES || 360)) * 60_000;
+// Must hold every preloaded week. It used to be 20 against a 47-week preload, so pruning kept a random mix of weeks
+// and everything built from the cache (the calendar subscription) had holes of whole months.
+const MAX_CACHED_WEEKS_PER_PROGRAMME = PRELOAD_WEEKS + PRELOAD_PAST_WEEKS + 8;
+// The calendar subscription covers a fixed window (two past weeks, about two months ahead) instead of whatever is cached.
+const SUBSCRIPTION_PAST_WEEKS = 2;
+const SUBSCRIPTION_WEEKS = 9;
 // Viewing a week re-checks it upstream at most this often; with ~40 users, per-view rechecks would mostly repeat work.
 const USER_RECHECK_MS = REFRESH_MS;
 const clientStates = new Map();
@@ -530,7 +535,9 @@ function parseFmf(html, weekStart) {
     const startMinutes = Math.round((Number(top) / 100) * 13 * 60 + 7 * 60);
     const endMinutes = startMinutes + Math.round((Number(height) / 100) * 13 * 60);
     const asTime = (minutes) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
-    const dayOffset = Math.round(Number(left) / 20);
+    // Each day is 20% wide; overlapping events split that column (left 10% = second half of Monday), so the day is
+    // the column the box starts in. Rounding sent a Monday 18:00 reservation beside another event to Tuesday.
+    const dayOffset = Math.floor(Number(left) / 20 + 1e-6);
     events.push({
       id: `fmf-${dayOffset}-${startMinutes}-${title}-${room}`,
       source: 'FMF', title, type,
@@ -1007,20 +1014,22 @@ const server = createServer(async (request, response) => {
     const studentParam = url.searchParams.get('student');
     const student = studentNumber(studentParam);
     if (studentParam && !student) return sendJson(response, { error: 'Neveljavna vpisna številka.' }, 400);
+    const start = addDays(monday(), -7 * SUBSCRIPTION_PAST_WEEKS);
+    const weekKeys = Array.from({ length: SUBSCRIPTION_PAST_WEEKS + SUBSCRIPTION_WEEKS }, (_, index) => isoDate(addDays(start, index * 7)));
     const stored = programmeCache(programme);
-    const weekKey = isoDate(monday());
-    const events = Object.values(stored.weeks).flatMap((week) => week.events || []).sort((a, b) => `${a.date}${a.start}`.localeCompare(`${b.date}${b.start}`));
-    queueRecheck(programme, weekKey);
-    if (events.length && !student) return sendCalendar(response, programme, 'subscription', events);
-    try {
-      if (!events.length) await refreshWeek(programme, weekKey);
-      const personalizedEvents = student
-        ? (await Promise.all(Object.keys(stored.weeks).map(async (key) => (await personalizedWeek(programme, key, student)).events))).flat()
-        : Object.values(stored.weeks).flatMap((week) => week.events || []);
-      return sendCalendar(response, programme, 'subscription', personalizedEvents);
-    } catch {
-      return sendJson(response, { error: 'Koledarja trenutno ni mogoče pripraviti.' }, 503);
-    }
+    // Cached weeks cost nothing; a missing one is fetched now, and a week that cannot be fetched is left out rather
+    // than failing the whole feed.
+    const weeks = await Promise.all(weekKeys.map(async (weekKey) => {
+      try {
+        if (stored.weeks[weekKey]) queueRecheck(programme, weekKey);
+        return student ? (await personalizedWeek(programme, weekKey, student)).events : (await refreshWeek(programme, weekKey)).events;
+      } catch {
+        return stored.weeks[weekKey]?.events || [];
+      }
+    }));
+    const events = weeks.flat().sort((a, b) => `${a.date}${a.start}`.localeCompare(`${b.date}${b.start}`));
+    if (!events.length) return sendJson(response, { error: 'Koledarja trenutno ni mogoče pripraviti.' }, 503);
+    return sendCalendar(response, programme, 'subscription', events);
   }
   if (url.pathname === '/live') return sendJson(response, { ok: true });
   if (url.pathname === '/health') {
